@@ -103,11 +103,14 @@ function syncNameUI(){
 
 const lesson=()=>' Student level: '+$('level').value+'. Match your vocabulary and speed to it.';
 
+// ردود قديمة أنكر فيها الذاكرة، منبعتهاش تاني
+const forgot=/(don['’]t|do not|can['’]?not|can['’]t) (have access|retain|remember|recall|know who)|starts fresh|past (chats|conversations)/i;
+
 function memory(){
   const about=$('about').value.trim();
-  const past=history.slice(-30).map(m=>(m.role==='user'?'Student: ':'You: ')+m.content).join('\n').slice(-4000);
+  const past=history.filter(m=>!(m.role==='assistant'&&forgot.test(m.content))).slice(-30).map(m=>(m.role==='user'?'Student: ':'You: ')+m.content).join('\n').slice(-4000);
   const t=$('topic').value;
-  return lesson()+' Today\'s practice: '+t+'.'+(about?' About your student: '+about:'')+(past?' You already know this student. Do not introduce yourself again. Recent conversation:\n'+past:'');
+  return lesson()+' Today\'s practice: '+t+'.'+(about?' About your student: '+about:'')+(past?' You DO have a memory: this app saves your past conversations and gives them to you below. Use them. Never say you cannot remember or that each chat starts fresh. If asked whether you know the student, answer yes and mention something they told you. If something is not in the notes, just ask. Do not introduce yourself again. Saved conversation:\n'+past:'');
 }
 
 // يكتب كلام المكالمة على الشاشة ويحفظه
