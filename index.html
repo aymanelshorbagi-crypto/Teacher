@@ -46,6 +46,8 @@ input,textarea,select,button{font:inherit;color:var(--ink);background:var(--card
   <div id="status">Ready</div>
   <details id="set"><summary>Settings / الإعدادات</summary>
     <input id="botName" type="text" placeholder="Assistant Name (e.g. Sam, Alex, Max)" value="Sam">
+    <select id="level"><option>Beginner</option><option>Intermediate</option><option>Advanced</option></select>
+    <textarea id="about" rows="2" placeholder="عني: اسمي، شغلي، مستوايا، هدفي"></textarea>
     <input id="url" type="url" placeholder="Worker URL (https://...workers.dev)">
     <input id="key" type="password" placeholder="Password">
     <textarea id="persona" rows="4">You are Sam, my friendly English teacher. I speak Egyptian Arabic. Use short simple English, correct my mistakes briefly, then ask one question. Explain in Arabic only if I ask. No emojis or markdown.</textarea>
@@ -57,6 +59,8 @@ input,textarea,select,button{font:inherit;color:var(--ink);background:var(--card
 
 <div id="log"></div>
 <div id="chips"></div>
+<div id="streak" style="font-size:14px;color:var(--mute);text-align:center"></div>
+<select id="topic" style="margin-bottom:8px"></select>
 <button id="call" type="button">📞 Live call with Sam</button>
 <button id="mic" type="button" aria-label="Talk">🎤</button>
 <div id="row"><input id="text" placeholder="Or type here"><button id="send" type="button">Send</button></div>
@@ -97,6 +101,27 @@ function syncNameUI(){
   if(!live)$('call').textContent='📞 Live call with '+name;
 }
 
+const lesson=()=>' Student level: '+$('level').value+'. Match your vocabulary and speed to it.';
+
+function memory(){
+  const about=$('about').value.trim();
+  const past=history.slice(-30).map(m=>(m.role==='user'?'Student: ':'You: ')+m.content).join('\n').slice(-4000);
+  const t=$('topic').value;
+  return lesson()+' Today\'s practice: '+t+'.'+(about?' About your student: '+about:'')+(past?' You already know this student. Do not introduce yourself again. Recent conversation:\n'+past:'');
+}
+
+// يكتب كلام المكالمة على الشاشة ويحفظه
+function remember(c,role,text){
+  if(!text)return;
+  if(c.role!==role){
+    c.role=role;
+    c.msg={role,content:''};history.push(c.msg);history=history.slice(-60);
+    show('',role==='user');c.el=$('log').lastElementChild;
+  }
+  c.msg.content+=text;c.el.textContent=c.msg.content;c.el.scrollIntoView();
+  save('history',history);
+}
+
 function show(t,me){
   const p=document.createElement('p');
   p.textContent=t;
@@ -107,7 +132,7 @@ function show(t,me){
 }
 
 history.forEach(m=>show(m.content,m.role==='user'));
-['botName','url','key','persona','rate'].forEach(id=>{
+['botName','level','about','url','key','persona','rate'].forEach(id=>{
   $(id).value=load(id,$(id).value);
   $(id).onchange=()=>{
     save(id,$(id).value);
@@ -246,7 +271,7 @@ async function ask(t){
   busy=true;show(t,true);status('Thinking…');
   const messages=cleanMessages([...history.slice(-20),{role:'user',content:t}]);
   try{
-    const system=getEffectivePersona()+' Keep the conversation going and always end with a question. If a word in my message looks wrong or out of place, it may be a pronunciation problem: ask me to repeat it. Teach British English: British words and spelling. When useful, point out one British pronunciation tip using a simple sound-it-out spelling. You only see transcribed text, so never claim to have heard my accent.';
+    const system=getEffectivePersona()+lesson()+($('about').value.trim()?' About your student: '+$('about').value.trim():'')+' Keep the conversation going and always end with a question. If a word in my message looks wrong or out of place, it may be a pronunciation problem: ask me to repeat it. Teach British English: British words and spelling. When useful, point out one British pronunciation tip using a simple sound-it-out spelling. You only see transcribed text, so never claim to have heard my accent.';
     const d=await postSimple(workerUrl,password,{system,messages});
     if(!d.text)throw new Error(d.error||'Empty reply');
     const a=d.text;
@@ -333,12 +358,12 @@ async function startLiveCall(){
     const modelName=(d.model||'gemini-3.8-live').replace(/^models\//,'');
     const ws=c.ws=new WebSocket('wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token='+encodeURIComponent(d.token));
     const send=o=>ws.readyState===1&&ws.send(JSON.stringify(o));
-    ws.onopen=()=>send({setup:{model:'models/'+modelName,generationConfig:{responseModalities:['AUDIO']},systemInstruction:{parts:[{text:getEffectivePersona()+' Speak with a British accent. You can hear me, so gently correct my pronunciation. Keep the conversation going with questions.'}]}}});
+    ws.onopen=()=>send({setup:{model:'models/'+modelName,generationConfig:{responseModalities:['AUDIO']},inputAudioTranscription:{},outputAudioTranscription:{},systemInstruction:{parts:[{text:getEffectivePersona()+' Speak with a British accent. You can hear me, so gently correct my pronunciation. Keep the conversation going with questions.'+memory()}]}}});
     ws.onmessage=async e=>{
       const m=JSON.parse(typeof e.data==='string'?e.data:await e.data.text());
       if(live!==c)return;
       if(m.setupComplete){
-        status('In call. Just talk.');send({realtimeInput:{text:'Say hello, introduce yourself as '+getAssistantName()+', and start the conversation.'}});
+        status('In call. Just talk.');countDay();send({realtimeInput:{text:history.length?'Greet me briefly and continue from our last conversation.':'Say hello, introduce yourself as '+getAssistantName()+', and start the conversation.'}});
         const src=c.ctx.createMediaStreamSource(c.stream),node=c.node=c.ctx.createScriptProcessor(4096,1,1);
         node.onaudioprocess=ev=>{
           if(ws.readyState!==1)return;
@@ -351,6 +376,8 @@ async function startLiveCall(){
         src.connect(node);node.connect(c.ctx.destination);
       }
       if(m.serverContent?.interrupted){c.playing.forEach(p=>{try{p.stop()}catch{}});c.playing=[];c.next=0}
+      remember(c,'user',m.serverContent?.inputTranscription?.text);
+      remember(c,'assistant',m.serverContent?.outputTranscription?.text);
       for(const part of m.serverContent?.modelTurn?.parts||[]){
         if(!part.inlineData)continue;
         const bytes=Uint8Array.from(atob(part.inlineData.data),x=>x.charCodeAt(0)),pcm=new Int16Array(bytes.buffer);
@@ -365,6 +392,22 @@ async function startLiveCall(){
 }
 
 $('call').onclick=startLiveCall;
+
+// خطة يومية ومواقف وأيام متتالية
+const plan=['my daily routine','food and cooking','my work','hobbies and sport','travel plans','shopping','family and friends'];
+const day=(d=new Date())=>Math.floor((d.getTime()-d.getTimezoneOffset()*6e4)/864e5);
+[['Today: '+plan[day()%7],plan[day()%7]],['Free chat','free conversation'],['Airport','role-play at the airport'],['Job interview','role-play a job interview'],['Doctor','role-play a visit to the doctor'],['Café','role-play ordering at a cafe'],['At work','role-play a conversation with a colleague']].forEach(([n,v])=>$('topic').add(new Option(n,v)));
+function showStreak(){const k=load('streak',{n:0,d:0});$('streak').textContent='🔥 '+(day()-k.d<=1?k.n:0)+' day streak'}
+function countDay(){const k=load('streak',{n:0,d:0}),t=day();if(k.d!==t)save('streak',{n:k.d===t-1?k.n+1:1,d:t});showStreak()}
+showStreak();
+
+const report=document.createElement('button');
+report.type='button';report.textContent='📋 Report';
+report.onclick=()=>{
+  if(!history.length)return show('Have a conversation first.');
+  unlock();ask('Stop the role-play. Give me a short report on our last conversation: up to 3 of my mistakes with corrections, 3 useful new words with Arabic meaning, and one thing to practise tomorrow. No question this time.');
+};
+$('chips').prepend(report);
 
 // Siri / Shortcuts URL launch support (?mode=call or ?mode=talk)
 const launchParams=new URLSearchParams(location.search);
