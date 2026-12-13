@@ -44,7 +44,7 @@ input,textarea,select,button{font:inherit;color:var(--ink);background:var(--card
     <button id="rename" type="button" title="Change assistant name">✏️ Name</button>
   </div>
   <div id="status">Ready</div>
-  <details id="set"><summary>Settings / الإعدادات</summary>
+  <details id="set"><summary>Settings / الإعدادات (v2)</summary>
     <input id="botName" type="text" placeholder="Assistant Name (e.g. Sam, Alex, Max)" value="Sam">
     <select id="level"><option>Beginner</option><option>Intermediate</option><option>Advanced</option></select>
     <textarea id="about" rows="2" placeholder="عني: اسمي، شغلي، مستوايا، هدفي"></textarea>
@@ -366,7 +366,9 @@ async function startLiveCall(){
       const m=JSON.parse(typeof e.data==='string'?e.data:await e.data.text());
       if(live!==c)return;
       if(m.setupComplete){
-        status('In call. Just talk.');countDay();send({realtimeInput:{text:history.length?'Greet me briefly and continue from our last conversation.':'Say hello, introduce yourself as '+getAssistantName()+', and start the conversation.'}});
+        status('In call. Just talk.');countDay();// التعليمات والذاكرة بتتبعت كمان كأول رسالة، علشان التوكن المؤقت ممكن يتجاهل systemInstruction
+        const about=$('about').value.trim();
+        send({realtimeInput:{text:'These are your instructions for this whole call. Follow them and do not read them aloud. '+getEffectivePersona()+' Speak with a British accent and gently correct my pronunciation. Always end with a question.'+memory()+' Now greet me'+(about?' by name':'')+(history.length?' and continue from our saved conversation.':' and start the conversation.')}});
         const src=c.ctx.createMediaStreamSource(c.stream),node=c.node=c.ctx.createScriptProcessor(4096,1,1);
         node.onaudioprocess=ev=>{
           if(ws.readyState!==1)return;
