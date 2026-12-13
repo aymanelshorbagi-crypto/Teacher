@@ -5,20 +5,32 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>My English Teacher</title>
 <style>
-:root{--bg:#eef3ff;--ink:#14224a;--me:#2447d6;--card:#fff;color-scheme:light dark}
-@media(prefers-color-scheme:dark){:root{--bg:#0e1630;--ink:#e8edff;--me:#4a6cf0;--card:#1b2647}}
+:root{--bg:#f3f6f5;--ink:#0f2a2a;--mute:#5c7272;--card:#fff;--me:#0f6e63;--line:#dbe5e3;--hot:#f2b63d;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#0b1c1d;--ink:#e6f2f0;--mute:#8fa9a7;--card:#132a2b;--me:#15877a;--line:#23403f}}
 *{box-sizing:border-box}
-body{margin:0 auto;max-width:600px;height:100dvh;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:17px/1.5 system-ui,sans-serif;padding:env(safe-area-inset-top) 14px env(safe-area-inset-bottom)}
-#log{flex:1;overflow:auto}
-#log p{background:var(--card);padding:10px 14px;border-radius:16px;white-space:pre-wrap}
-#log p.me{background:var(--me);color:#fff;margin-left:40px}
-input,textarea,select,button{font:inherit;color:var(--ink);background:var(--card);border:0;border-radius:12px;padding:10px;width:100%}
-#mic{background:var(--me);color:#fff;font-size:22px;padding:20px;border-radius:40px;margin:8px 0}
-details{padding:8px 0}details>*:not(summary){margin-top:8px}
+body{margin:0 auto;max-width:600px;height:100dvh;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:17px/1.55 system-ui,sans-serif;padding:env(safe-area-inset-top) 16px env(safe-area-inset-bottom)}
+header{padding:12px 0 8px;border-bottom:1px solid var(--line)}
+h1{font:600 24px ui-rounded,system-ui,sans-serif;margin:0}
+#status{color:var(--mute);font-size:14px}
+summary{color:var(--mute);font-size:15px;padding-top:6px}
+details>*:not(summary){margin-top:8px}
+input,textarea,select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;width:100%}
+#log{flex:1;overflow:auto;display:flex;flex-direction:column;gap:10px;padding:14px 0}
+#log p{margin:0;max-width:85%;align-self:flex-start;background:var(--card);padding:10px 14px;border-radius:18px 18px 18px 4px;white-space:pre-wrap;unicode-bidi:plaintext}
+#log p.me{align-self:flex-end;background:var(--me);color:#fff;border-radius:18px 18px 4px 18px}
+#log:empty::before{content:"Pick a situation below, or press the microphone and say hello.";color:var(--mute);margin:auto;text-align:center}
+#chips{display:flex;gap:8px;overflow-x:auto;padding-bottom:10px;flex:none}
+#chips button{width:auto;white-space:nowrap;border-radius:20px;font-size:15px;padding:6px 14px}
+#mic{width:84px;height:84px;flex:none;align-self:center;border:0;border-radius:50%;background:var(--me);color:#fff;font-size:32px;margin-bottom:10px}
+#mic.on{background:var(--hot);box-shadow:0 0 0 10px #f2b63d44}
 #row{display:flex;gap:8px;margin-bottom:10px}#row button{width:auto}
+:focus-visible{outline:3px solid var(--hot)}
+#call{flex:none;margin-bottom:10px;border-color:var(--me);font-weight:600}
+#call.on{background:#c0392b;color:#fff}
 </style>
 </head>
 <body>
+<header><h1>My English Teacher</h1><div id="status">Ready</div>
 <details id="set"><summary>Settings / الإعدادات</summary>
 <input id="url" type="url" placeholder="Worker URL (https://...workers.dev)">
 <input id="key" type="password" placeholder="Password">
@@ -26,51 +38,110 @@ details{padding:8px 0}details>*:not(summary){margin-top:8px}
 <select id="voice"></select>
 <label>Speed <input id="rate" type="range" min="0.6" max="1.3" step="0.1" value="0.9"></label>
 <button id="clear">New conversation</button>
-</details>
+</details></header>
 <div id="log"></div>
-<button id="mic">🎤 Talk</button>
+<div id="chips"></div>
+<button id="call">📞 Live call with Sam</button>
+<button id="mic" aria-label="Talk">🎤</button>
 <div id="row"><input id="text" placeholder="Or type here"><button id="send">Send</button></div>
 <script>
 const $=id=>document.getElementById(id);
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
 const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
 let history=load('history',[]),busy=false;
-function show(t,me){const p=document.createElement('p');p.textContent=t;if(me)p.className='me';$('log').append(p);p.scrollIntoView()}
+function show(t,me){const p=document.createElement('p');p.textContent=t;if(me)p.className='me';else p.onclick=()=>speak(p.textContent);$('log').append(p);p.scrollIntoView()}
 history.forEach(m=>show(m.content,m.role==='user'));
 ['url','key','persona','rate'].forEach(id=>{$(id).value=load(id,$(id).value);$(id).onchange=()=>save(id,$(id).value)});
 if(!$('url').value||!$('key').value)$('set').open=true;
-function voices(){const v=speechSynthesis.getVoices().filter(v=>v.lang.startsWith('en'));$('voice').replaceChildren(...v.map(x=>new Option(x.name+' ('+x.lang+')',x.name)));const s=load('voice');if(v.some(x=>x.name===s))$('voice').value=s}
+function voices(){const v=speechSynthesis.getVoices().filter(v=>v.lang.startsWith('en'));$('voice').replaceChildren(...v.map(x=>new Option(x.name+' ('+x.lang+')',x.name)));const s=load('voiceGB')||(v.find(x=>x.name.startsWith('Daniel')&&x.lang==='en-GB')||v.find(x=>x.lang==='en-GB'))?.name;if(v.some(x=>x.name===s))$('voice').value=s}
 speechSynthesis.onvoiceschanged=voices;voices();
-$('voice').onchange=()=>save('voice',$('voice').value);
-function speak(t){speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.voice=speechSynthesis.getVoices().find(v=>v.name===$('voice').value)||null;u.lang=u.voice?.lang||'en-US';u.rate=+$('rate').value;speechSynthesis.speak(u)}
+$('voice').onchange=()=>save('voiceGB',$('voice').value);
+let auto=false,current;
+function speak(t){if(current)current.onend=null;if(on)rec.abort();speechSynthesis.cancel();const u=current=new SpeechSynthesisUtterance(t);u.onend=()=>{if(auto&&!busy&&!document.hidden)listen()};u.voice=speechSynthesis.getVoices().find(v=>v.name===$('voice').value)||null;u.lang=u.voice?.lang||'en-GB';u.rate=+$('rate').value;speechSynthesis.speak(u)}
 async function ask(t){
  if(!t||busy)return;
  if(!$('url').value||!$('key').value){$('set').open=true;return show('Add the Worker URL and password in Settings first.')}
- busy=true;show(t,true);
+ busy=true;show(t,true);status('Thinking…');
  const messages=[...history.slice(-20),{role:'user',content:t}];
  try{
-  const r=await fetch($('url').value.trim(),{method:'POST',headers:{'content-type':'application/json','x-password':$('key').value.trim()},body:JSON.stringify({system:$('persona').value,messages})});
+  const r=await fetch($('url').value.trim(),{method:'POST',headers:{'content-type':'application/json','x-password':$('key').value.trim()},body:JSON.stringify({system:$('persona').value+' Keep the conversation going and always end with a question. If a word in my message looks wrong or out of place, it may be a pronunciation problem: ask me to repeat it. Teach British English: British words and spelling. When useful, point out one British pronunciation tip using a simple sound-it-out spelling. You only see transcribed text, so never claim to have heard my accent.',messages})});
   const d=await r.json();
   if(!r.ok||!d.text)throw new Error(d.error||'Empty reply');
   const a=d.text;
   history=[...messages,{role:'assistant',content:a}];save('history',history);show(a);speak(a);
  }catch(e){show('Could not get a reply: '+e.message)}
- busy=false;
+ busy=false;status('Ready');
 }
 const unlock=()=>speechSynthesis.speak(new SpeechSynthesisUtterance(''));
 $('send').onclick=()=>{unlock();ask($('text').value.trim());$('text').value=''};
 $('clear').onclick=()=>{history=[];save('history',history);$('log').replaceChildren()};
+const status=t=>$('status').textContent=t;
+[['British accent','Give me one short British pronunciation drill: one sentence to repeat, with a simple sound-it-out guide.'],['At a café','Role-play: you are a waiter and I am a customer. Start.'],['Job interview','Role-play a job interview. Ask me the first question.'],['Airport','Role-play airport check-in. Start.'],['Small talk','Let us have small talk. Start.'],['اشرحلي بالعربي','Explain your last message in Egyptian Arabic.'],['My mistakes','List my mistakes in this conversation with the correct sentences.']].forEach(([n,p])=>{const b=document.createElement('button');b.textContent=n;b.onclick=()=>{unlock();ask(p)};$('chips').append(b)});
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 let rec,on=false;
-$('mic').onclick=()=>{
+function listen(){
  if(!SR)return show('Voice input is not supported in this browser. Type instead.');
+ if(on)return;
+ rec=new SR();rec.lang='en-GB';
+ rec.onresult=e=>{const t=e.results[0][0].transcript;rec.abort();ask(t)};
+ rec.onerror=e=>{if(e.error!=='aborted')show('Microphone problem: '+e.error)};
+ document.onvisibilitychange=()=>{if(document.hidden)rec.abort()};
+ rec.onend=()=>{on=false;$('mic').className='';status('Ready')};
+ try{rec.start()}catch{return}on=true;$('mic').className='on';status('Listening…');
+}
+$('mic').onclick=()=>{
  if(on)return rec.stop();
- speechSynthesis.cancel();unlock();
- rec=new SR();rec.lang='en-US';
- rec.onresult=e=>ask(e.results[0][0].transcript);
- rec.onerror=e=>show('Microphone problem: '+e.error);
- rec.onend=()=>{on=false;$('mic').textContent='🎤 Talk'};
- rec.start();on=true;$('mic').textContent='Listening…';
+ if(current)current.onend=null;
+ speechSynthesis.cancel();unlock();listen();
+};
+const talk=document.createElement('button');talk.textContent='Conversation: off';
+talk.onclick=()=>{auto=!auto;talk.textContent='Conversation: '+(auto?'on':'off');if(auto){unlock();listen()}else if(on)rec.abort()};
+$('chips').prepend(talk);
+
+let live;
+function endCall(msg){
+ if(!live)return;const c=live;live=null;
+ c.ws?.close();c.stream?.getTracks().forEach(t=>t.stop());c.ctx.close();
+ $('call').className='';$('call').textContent='📞 Live call with Sam';status('Ready');if(msg)show(msg);
+}
+$('call').onclick=async()=>{
+ if(live)return endCall();
+ if(!$('url').value||!$('key').value){$('set').open=true;return show('Add the Worker URL and password in Settings first.')}
+ auto=false;talk.textContent='Conversation: off';if(on)rec.abort();if(current)current.onend=null;speechSynthesis.cancel();
+ const c=live={ctx:new (window.AudioContext||window.webkitAudioContext)(),next:0,playing:[]};
+ c.ctx.resume();$('call').className='on';$('call').textContent='End call';status('Connecting…');
+ try{
+  c.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
+  const r=await fetch(new URL('/live',$('url').value.trim()),{method:'POST',headers:{'x-password':$('key').value.trim()}});
+  const d=await r.json();if(!d.token)throw new Error(d.error||'No token. Update worker.js');
+  if(live!==c)return c.stream.getTracks().forEach(t=>t.stop());
+  const ws=c.ws=new WebSocket('wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?access_token='+d.token);
+  const send=o=>ws.readyState===1&&ws.send(JSON.stringify(o));
+  ws.onopen=()=>send({setup:{model:'models/'+d.model,generationConfig:{responseModalities:['AUDIO']},systemInstruction:{parts:[{text:$('persona').value+' Speak with a British accent. You can hear me, so gently correct my pronunciation. Keep the conversation going with questions.'}]}}});
+  ws.onmessage=async e=>{
+   const m=JSON.parse(typeof e.data==='string'?e.data:await e.data.text());
+   if(live!==c)return;
+   if(m.setupComplete){
+    status('In call. Just talk.');send({realtimeInput:{text:'Say hello and start the conversation.'}});
+    const src=c.ctx.createMediaStreamSource(c.stream),node=c.node=c.ctx.createScriptProcessor(4096,1,1);
+    node.onaudioprocess=ev=>{
+     const input=ev.inputBuffer.getChannelData(0),step=c.ctx.sampleRate/16000,out=new Int16Array(Math.floor(input.length/step));
+     for(let i=0;i<out.length;i++)out[i]=Math.max(-1,Math.min(1,input[Math.floor(i*step)]))*32767;
+     send({realtimeInput:{audio:{data:btoa(String.fromCharCode(...new Uint8Array(out.buffer))),mimeType:'audio/pcm;rate=16000'}}});
+    };
+    src.connect(node);node.connect(c.ctx.destination);
+   }
+   if(m.serverContent?.interrupted){c.playing.forEach(p=>p.stop());c.playing=[];c.next=0}
+   for(const part of m.serverContent?.modelTurn?.parts||[]){
+    if(!part.inlineData)continue;
+    const bytes=Uint8Array.from(atob(part.inlineData.data),x=>x.charCodeAt(0)),pcm=new Int16Array(bytes.buffer);
+    const buf=c.ctx.createBuffer(1,pcm.length,24000);buf.getChannelData(0).set(Float32Array.from(pcm,v=>v/32768));
+    const p=c.ctx.createBufferSource();p.buffer=buf;p.connect(c.ctx.destination);
+    c.next=Math.max(c.next,c.ctx.currentTime);p.start(c.next);c.next+=buf.duration;c.playing.push(p);
+   }
+  };
+  ws.onclose=e=>{if(live===c)endCall('Call ended: '+(e.reason||e.code))};
+ }catch(e){if(live===c)endCall('Call problem: '+e.message)}
 };
 </script>
 </body>
