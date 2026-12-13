@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>My English Teacher</title>
+<style>
+:root{--bg:#eef3ff;--ink:#14224a;--me:#2447d6;--card:#fff;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1630;--ink:#e8edff;--me:#4a6cf0;--card:#1b2647}}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:600px;height:100dvh;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:17px/1.5 system-ui,sans-serif;padding:env(safe-area-inset-top) 14px env(safe-area-inset-bottom)}
+#log{flex:1;overflow:auto}
+#log p{background:var(--card);padding:10px 14px;border-radius:16px;white-space:pre-wrap}
+#log p.me{background:var(--me);color:#fff;margin-left:40px}
+input,textarea,select,button{font:inherit;color:var(--ink);background:var(--card);border:0;border-radius:12px;padding:10px;width:100%}
+#mic{background:var(--me);color:#fff;font-size:22px;padding:20px;border-radius:40px;margin:8px 0}
+details{padding:8px 0}details>*:not(summary){margin-top:8px}
+#row{display:flex;gap:8px;margin-bottom:10px}#row button{width:auto}
+</style>
+</head>
+<body>
+<details id="set"><summary>Settings / الإعدادات</summary>
+<input id="url" type="url" placeholder="Worker URL (https://...workers.dev)">
+<input id="key" type="password" placeholder="Password">
+<textarea id="persona" rows="4">You are Sam, my friendly English teacher. I speak Egyptian Arabic. Use short simple English, correct my mistakes briefly, then ask one question. Explain in Arabic only if I ask. No emojis or markdown.</textarea>
+<select id="voice"></select>
+<label>Speed <input id="rate" type="range" min="0.6" max="1.3" step="0.1" value="0.9"></label>
+<button id="clear">New conversation</button>
+</details>
+<div id="log"></div>
+<button id="mic">🎤 Talk</button>
+<div id="row"><input id="text" placeholder="Or type here"><button id="send">Send</button></div>
+<script>
+const $=id=>document.getElementById(id);
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
+let history=load('history',[]),busy=false;
+function show(t,me){const p=document.createElement('p');p.textContent=t;if(me)p.className='me';$('log').append(p);p.scrollIntoView()}
+history.forEach(m=>show(m.content,m.role==='user'));
+['url','key','persona','rate'].forEach(id=>{$(id).value=load(id,$(id).value);$(id).onchange=()=>save(id,$(id).value)});
+if(!$('url').value||!$('key').value)$('set').open=true;
+function voices(){const v=speechSynthesis.getVoices().filter(v=>v.lang.startsWith('en'));$('voice').replaceChildren(...v.map(x=>new Option(x.name+' ('+x.lang+')',x.name)));const s=load('voice');if(v.some(x=>x.name===s))$('voice').value=s}
+speechSynthesis.onvoiceschanged=voices;voices();
+$('voice').onchange=()=>save('voice',$('voice').value);
+function speak(t){speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.voice=speechSynthesis.getVoices().find(v=>v.name===$('voice').value)||null;u.lang=u.voice?.lang||'en-US';u.rate=+$('rate').value;speechSynthesis.speak(u)}
+async function ask(t){
+ if(!t||busy)return;
+ if(!$('url').value||!$('key').value){$('set').open=true;return show('Add the Worker URL and password in Settings first.')}
+ busy=true;show(t,true);
+ const messages=[...history.slice(-20),{role:'user',content:t}];
+ try{
+  const r=await fetch($('url').value.trim(),{method:'POST',headers:{'content-type':'application/json','x-password':$('key').value.trim()},body:JSON.stringify({system:$('persona').value,messages})});
+  const d=await r.json();
+  if(!r.ok||!d.text)throw new Error(d.error||'Empty reply');
+  const a=d.text;
+  history=[...messages,{role:'assistant',content:a}];save('history',history);show(a);speak(a);
+ }catch(e){show('Could not get a reply: '+e.message)}
+ busy=false;
+}
+const unlock=()=>speechSynthesis.speak(new SpeechSynthesisUtterance(''));
+$('send').onclick=()=>{unlock();ask($('text').value.trim());$('text').value=''};
+$('clear').onclick=()=>{history=[];save('history',history);$('log').replaceChildren()};
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let rec,on=false;
+$('mic').onclick=()=>{
+ if(!SR)return show('Voice input is not supported in this browser. Type instead.');
+ if(on)return rec.stop();
+ speechSynthesis.cancel();unlock();
+ rec=new SR();rec.lang='en-US';
+ rec.onresult=e=>ask(e.results[0][0].transcript);
+ rec.onerror=e=>show('Microphone problem: '+e.error);
+ rec.onend=()=>{on=false;$('mic').textContent='🎤 Talk'};
+ rec.start();on=true;$('mic').textContent='Listening…';
+};
+</script>
+</body>
+</html>
