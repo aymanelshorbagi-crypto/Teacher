@@ -3,6 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="AI Teacher">
 <title>My English Teacher</title>
 <style>
 :root{--bg:#f3f6f5;--ink:#0f2a2a;--mute:#5c7272;--card:#fff;--me:#0f6e63;--line:#dbe5e3;--hot:#f2b63d;color-scheme:light dark}
@@ -10,7 +13,9 @@
 *{box-sizing:border-box}
 body{margin:0 auto;max-width:600px;height:100dvh;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:17px/1.55 system-ui,sans-serif;padding:env(safe-area-inset-top) 16px env(safe-area-inset-bottom)}
 header{padding:12px 0 8px;border-bottom:1px solid var(--line)}
-h1{font:600 24px ui-rounded,system-ui,sans-serif;margin:0}
+.hbar{display:flex;align-items:center;justify-content:space-between;gap:8px}
+h1{font:600 22px ui-rounded,system-ui,sans-serif;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#rename{width:auto;padding:5px 11px;border-radius:999px;font-size:13px;flex:none}
 #status{color:var(--mute);font-size:14px}
 summary{color:var(--mute);font-size:15px;padding-top:6px}
 details>*:not(summary){margin-top:8px}
@@ -26,127 +31,228 @@ input,textarea,select,button{font:inherit;color:var(--ink);background:var(--card
 #row{display:flex;gap:8px;margin-bottom:10px}#row button{width:auto}
 :focus-visible{outline:3px solid var(--hot)}
 #call{flex:none;margin-bottom:10px;border-color:var(--me);font-weight:600}
-#call.on{background:#c0392b;color:#fff}
+#call.on{background:#c0392b;color:#fff;border-color:#c0392b}
+#siriOverlay{display:none;position:fixed;inset:0;background:rgba(11,28,29,.95);color:#e6f2f0;z-index:99;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;cursor:pointer}
+#siriOverlay.show{display:flex}
+.siri-orb{width:110px;height:110px;border-radius:50%;background:var(--me);display:flex;align-items:center;justify-content:center;font-size:44px;margin-bottom:20px;box-shadow:0 0 0 14px rgba(21,135,122,.25)}
 </style>
 </head>
 <body>
-<header><h1>My English Teacher</h1><div id="status">Ready</div>
-<details id="set"><summary>Settings / الإعدادات</summary>
-<input id="url" type="url" placeholder="Worker URL (https://...workers.dev)">
-<input id="key" type="password" placeholder="Password">
-<textarea id="persona" rows="4">You are Sam, my friendly English teacher. I speak Egyptian Arabic. Use short simple English, correct my mistakes briefly, then ask one question. Explain in Arabic only if I ask. No emojis or markdown.</textarea>
-<select id="voice"></select>
-<label>Speed <input id="rate" type="range" min="0.6" max="1.3" step="0.1" value="0.9"></label>
-<button id="clear">New conversation</button>
-</details></header>
+<header>
+  <div class="hbar">
+    <h1 id="appTitle">Sam — English Teacher</h1>
+    <button id="rename" type="button" title="Change assistant name">✏️ Name</button>
+  </div>
+  <div id="status">Ready</div>
+  <details id="set"><summary>Settings / الإعدادات</summary>
+    <input id="botName" type="text" placeholder="Assistant Name (e.g. Sam, Alex, Max)" value="Sam">
+    <input id="url" type="url" placeholder="Worker URL (https://...workers.dev)">
+    <input id="key" type="password" placeholder="Password">
+    <textarea id="persona" rows="4">You are Sam, my friendly English teacher. I speak Egyptian Arabic. Use short simple English, correct my mistakes briefly, then ask one question. Explain in Arabic only if I ask. No emojis or markdown.</textarea>
+    <select id="voice"></select>
+    <label>Speed <input id="rate" type="range" min="0.6" max="1.3" step="0.1" value="0.9"></label>
+    <button id="clear" type="button">New conversation</button>
+  </details>
+</header>
+
 <div id="log"></div>
 <div id="chips"></div>
-<button id="call">📞 Live call with Sam</button>
-<button id="mic" aria-label="Talk">🎤</button>
-<div id="row"><input id="text" placeholder="Or type here"><button id="send">Send</button></div>
+<button id="call" type="button">📞 Live call with Sam</button>
+<button id="mic" type="button" aria-label="Talk">🎤</button>
+<div id="row"><input id="text" placeholder="Or type here"><button id="send" type="button">Send</button></div>
+
+<div id="siriOverlay">
+  <div class="siri-orb">🎙️</div>
+  <h2 id="siriTitle" style="margin:0 0 10px;font-size:24px">Tap anywhere to talk to Sam</h2>
+  <p style="margin:0;color:#8fa9a7;font-size:15px">لمسة واحدة لتشغيل الميكروفون والصوت على iPhone</p>
+</div>
+
 <script>
 const $=id=>document.getElementById(id);
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
 const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
-let history=load('history',[]),busy=false;
-function show(t,me){const p=document.createElement('p');p.textContent=t;if(me)p.className='me';else p.onclick=()=>speak(p.textContent);$('log').append(p);p.scrollIntoView()}
+let history=load('history',[]),busy=false,live=null;
+
+function getAssistantName(){
+  const n=($('botName').value||'').trim();
+  return n||'Sam';
+}
+
+function getEffectivePersona(){
+  const name=getAssistantName();
+  let p=$('persona').value.trim();
+  if(!p){
+    return `You are ${name}, my friendly English teacher. I speak Egyptian Arabic. Use short simple English, correct my mistakes briefly, then ask one question. Explain in Arabic only if I ask. No emojis or markdown.`;
+  }
+  return p.replace(/Sam/g,name);
+}
+
+function syncNameUI(){
+  const name=getAssistantName();
+  document.title=name+' — English Teacher';
+  const appleMeta=document.querySelector('meta[name="apple-mobile-web-app-title"]');
+  if(appleMeta)appleMeta.setAttribute('content',name);
+  $('appTitle').textContent=name+' — English Teacher';
+  $('siriTitle').textContent='Tap anywhere to talk to '+name;
+  if(!live)$('call').textContent='📞 Live call with '+name;
+}
+
+function show(t,me){
+  const p=document.createElement('p');
+  p.textContent=t;
+  if(me)p.className='me';
+  else p.onclick=()=>speak(p.textContent);
+  $('log').append(p);
+  p.scrollIntoView();
+}
+
 history.forEach(m=>show(m.content,m.role==='user'));
-['url','key','persona','rate'].forEach(id=>{$(id).value=load(id,$(id).value);$(id).onchange=()=>save(id,$(id).value)});
+['botName','url','key','persona','rate'].forEach(id=>{
+  $(id).value=load(id,$(id).value);
+  $(id).onchange=()=>{
+    save(id,$(id).value);
+    if(id==='botName')syncNameUI();
+  };
+});
+syncNameUI();
 if(!$('url').value||!$('key').value)$('set').open=true;
-function voices(){const v=speechSynthesis.getVoices().filter(v=>v.lang.startsWith('en'));$('voice').replaceChildren(...v.map(x=>new Option(x.name+' ('+x.lang+')',x.name)));const s=load('voiceGB')||(v.find(x=>x.name.startsWith('Daniel')&&x.lang==='en-GB')||v.find(x=>x.lang==='en-GB'))?.name;if(v.some(x=>x.name===s))$('voice').value=s}
-speechSynthesis.onvoiceschanged=voices;voices();
+
+$('rename').onclick=()=>{
+  const currentName=getAssistantName();
+  const next=prompt('اكتب الاسم الجديد للمساعد (مثال: Sam, Alex, Max):',currentName);
+  if(next&&next.trim()){
+    $('botName').value=next.trim();
+    save('botName',$('botName').value);
+    syncNameUI();
+    show('Okay! My name is '+getAssistantName()+' now.');
+  }
+};
+
+function voices(){
+  const v=speechSynthesis.getVoices().filter(v=>v.lang.startsWith('en'));
+  $('voice').replaceChildren(...v.map(x=>new Option(x.name+' ('+x.lang+')',x.name)));
+  const s=load('voiceGB')||(v.find(x=>x.name.startsWith('Daniel')&&x.lang==='en-GB')||v.find(x=>x.lang==='en-GB'))?.name;
+  if(v.some(x=>x.name===s))$('voice').value=s;
+}
+speechSynthesis.onvoiceschanged=voices;
+voices();
 $('voice').onchange=()=>save('voiceGB',$('voice').value);
+
 let auto=false,current;
-function speak(t){if(current)current.onend=null;if(on)rec.abort();speechSynthesis.cancel();const u=current=new SpeechSynthesisUtterance(t);u.onend=()=>{if(auto&&!busy&&!document.hidden)listen()};u.voice=speechSynthesis.getVoices().find(v=>v.name===$('voice').value)||null;u.lang=u.voice?.lang||'en-GB';u.rate=+$('rate').value;speechSynthesis.speak(u)}
+function speak(t){
+  if(current)current.onend=null;
+  if(on)rec.abort();
+  speechSynthesis.cancel();
+  const u=current=new SpeechSynthesisUtterance(t);
+  u.onend=()=>{if(auto&&!busy&&!document.hidden)listen()};
+  u.voice=speechSynthesis.getVoices().find(v=>v.name===$('voice').value)||null;
+  u.lang=u.voice?.lang||'en-GB';
+  u.rate=+$('rate').value;
+  speechSynthesis.speak(u);
+}
 
 function cleanMessages(raw){
- const out=[];
- for(const m of raw){
-  if(!m||!m.content||!String(m.content).trim())continue;
-  const role=m.role==='user'?'user':'assistant';
-  const text=String(m.content).trim();
-  if(out.length&&out[out.length-1].role===role)out[out.length-1].content+='\n'+text;
-  else out.push({role,content:text});
- }
- return out;
+  const out=[];
+  for(const m of raw){
+    if(!m||!m.content||!String(m.content).trim())continue;
+    const role=m.role==='user'?'user':'assistant';
+    const text=String(m.content).trim();
+    if(out.length&&out[out.length-1].role===role)out[out.length-1].content+='\n'+text;
+    else out.push({role,content:text});
+  }
+  return out;
 }
 
 function sendViaXHR(url,bodyStr){
- return new Promise((resolve,reject)=>{
-  const xhr=new XMLHttpRequest();
-  xhr.open('POST',url,true);
-  xhr.timeout=25000;
-  xhr.setRequestHeader('Content-Type','text/plain;charset=UTF-8');
-  xhr.onload=()=>resolve({status:xhr.status,text:xhr.responseText});
-  xhr.onerror=()=>reject(new Error('Network connection dropped (XHR)'));
-  xhr.ontimeout=()=>reject(new Error('Request timed out'));
-  xhr.send(bodyStr);
- });
+  return new Promise((resolve,reject)=>{
+    const xhr=new XMLHttpRequest();
+    xhr.open('POST',url,true);
+    xhr.timeout=25000;
+    xhr.setRequestHeader('Content-Type','text/plain;charset=UTF-8');
+    xhr.onload=()=>resolve({status:xhr.status,text:xhr.responseText});
+    xhr.onerror=()=>reject(new Error('Network connection dropped (XHR)'));
+    xhr.ontimeout=()=>reject(new Error('Request timed out'));
+    xhr.send(bodyStr);
+  });
 }
 
 async function postSimple(targetUrl,password,bodyObj){
- const payloadStr=JSON.stringify({...bodyObj,password});
- for(let attempt=1;attempt<=3;attempt++){
-  const sep=targetUrl.includes('?')?'&':'?';
-  const freshUrl=targetUrl+sep+'_t='+Date.now()+'_'+attempt;
-  try{
-   let statusCode,rawText;
-   if(attempt===2){
-    const res=await sendViaXHR(freshUrl,payloadStr);
-    statusCode=res.status;rawText=res.text;
-   }else{
-    const ctrl=new AbortController();
-    const timer=setTimeout(()=>ctrl.abort(),25000);
-    const r=await fetch(freshUrl,{
-     method:'POST',
-     mode:'cors',
-     cache:'no-store',
-     credentials:'omit',
-     keepalive:false,
-     signal:ctrl.signal,
-     headers:{'Content-Type':'text/plain;charset=UTF-8'},
-     body:payloadStr
-    });
-    clearTimeout(timer);
-    statusCode=r.status;
-    rawText=await r.text();
-   }
-   let d={};
-   try{d=JSON.parse(rawText)}catch{throw new Error(rawText.slice(0,140)||('HTTP '+statusCode))}
-   if(statusCode===429)throw new Error('Rate limit reached. Wait 10 seconds and try again.');
-   if(statusCode<200||statusCode>=300)throw new Error(d.error||('HTTP '+statusCode));
-   return d;
-  }catch(e){
-   const msg=e?.message||'';
-   const isNet=/Load failed|Failed to fetch|NetworkError|dropped|aborted|timed out/i.test(msg);
-   if(isNet&&attempt<3){
-    status('Reconnecting ('+attempt+'/2)…');
-    await new Promise(res=>setTimeout(res,700*attempt));
-    continue;
-   }
-   if(isNet){
-    throw new Error('Network blocked or lost on mobile data/Safari. Check Wi-Fi or Worker URL.');
-   }
-   throw e;
+  const payloadStr=JSON.stringify({...bodyObj,password});
+  for(let attempt=1;attempt<=3;attempt++){
+    const sep=targetUrl.includes('?')?'&':'?';
+    const freshUrl=targetUrl+sep+'_t='+Date.now()+'_'+attempt;
+    try{
+      let statusCode,rawText;
+      if(attempt===2){
+        const res=await sendViaXHR(freshUrl,payloadStr);
+        statusCode=res.status;rawText=res.text;
+      }else{
+        const ctrl=new AbortController();
+        const timer=setTimeout(()=>ctrl.abort(),25000);
+        const r=await fetch(freshUrl,{
+          method:'POST',
+          mode:'cors',
+          cache:'no-store',
+          credentials:'omit',
+          keepalive:false,
+          signal:ctrl.signal,
+          headers:{'Content-Type':'text/plain;charset=UTF-8'},
+          body:payloadStr
+        });
+        clearTimeout(timer);
+        statusCode=r.status;
+        rawText=await r.text();
+      }
+      let d={};
+      try{d=JSON.parse(rawText)}catch{throw new Error(rawText.slice(0,140)||('HTTP '+statusCode))}
+      if(statusCode===429)throw new Error('Rate limit reached. Wait 10 seconds and try again.');
+      if(statusCode<200||statusCode>=300)throw new Error(d.error||('HTTP '+statusCode));
+      return d;
+    }catch(e){
+      const msg=e?.message||'';
+      const isNet=/Load failed|Failed to fetch|NetworkError|dropped|aborted|timed out/i.test(msg);
+      if(isNet&&attempt<3){
+        status('Reconnecting ('+attempt+'/2)…');
+        await new Promise(res=>setTimeout(res,700*attempt));
+        continue;
+      }
+      if(isNet){
+        throw new Error('4G connection to workers.dev timed out. Try again or switch to Wi-Fi.');
+      }
+      throw e;
+    }
   }
- }
+}
+
+function endCall(msg){
+  if(!live)return;
+  const c=live;live=null;
+  try{c.node?.disconnect()}catch{}
+  try{c.ws?.close()}catch{}
+  try{c.stream?.getTracks().forEach(t=>t.stop())}catch{}
+  try{c.ctx?.close()}catch{}
+  $('call').className='';
+  $('call').textContent='📞 Live call with '+getAssistantName();
+  status('Ready');
+  if(msg)show(msg);
 }
 
 async function ask(t){
- if(!t||busy)return;
- const workerUrl=$('url').value.trim();
- const password=$('key').value.trim();
- if(!workerUrl||!password){$('set').open=true;return show('Add the Worker URL and password in Settings first.')}
- busy=true;show(t,true);status('Thinking…');
- const messages=cleanMessages([...history.slice(-20),{role:'user',content:t}]);
- try{
-  const system=$('persona').value+' Keep the conversation going and always end with a question. If a word in my message looks wrong or out of place, it may be a pronunciation problem: ask me to repeat it. Teach British English: British words and spelling. When useful, point out one British pronunciation tip using a simple sound-it-out spelling. You only see transcribed text, so never claim to have heard my accent.';
-  const d=await postSimple(workerUrl,password,{system,messages});
-  if(!d.text)throw new Error(d.error||'Empty reply');
-  const a=d.text;
-  history=[...messages,{role:'assistant',content:a}];save('history',history);show(a);speak(a);
- }catch(e){show('Could not get a reply: '+e.message)}
- finally{busy=false;status('Ready')}
+  if(!t||busy)return;
+  if(live)endCall();
+  const workerUrl=$('url').value.trim();
+  const password=$('key').value.trim();
+  if(!workerUrl||!password){$('set').open=true;return show('Add the Worker URL and password in Settings first.')}
+  busy=true;show(t,true);status('Thinking…');
+  const messages=cleanMessages([...history.slice(-20),{role:'user',content:t}]);
+  try{
+    const system=getEffectivePersona()+' Keep the conversation going and always end with a question. If a word in my message looks wrong or out of place, it may be a pronunciation problem: ask me to repeat it. Teach British English: British words and spelling. When useful, point out one British pronunciation tip using a simple sound-it-out spelling. You only see transcribed text, so never claim to have heard my accent.';
+    const d=await postSimple(workerUrl,password,{system,messages});
+    if(!d.text)throw new Error(d.error||'Empty reply');
+    const a=d.text;
+    history=[...messages,{role:'assistant',content:a}];save('history',history);show(a);speak(a);
+  }catch(e){show('Could not get a reply: '+e.message)}
+  finally{busy=false;status('Ready')}
 }
 
 const unlock=()=>{if(!speechSynthesis.speaking)speechSynthesis.speak(new SpeechSynthesisUtterance(''))};
@@ -154,92 +260,135 @@ $('send').onclick=()=>{unlock();ask($('text').value.trim());$('text').value=''};
 $('text').onkeydown=e=>{if(e.key==='Enter')$('send').click()};
 $('clear').onclick=()=>{history=[];save('history',history);$('log').replaceChildren()};
 const status=t=>$('status').textContent=t;
-[['British accent','Give me one short British pronunciation drill: one sentence to repeat, with a simple sound-it-out guide.'],['At a café','Role-play: you are a waiter and I am a customer. Start.'],['Job interview','Role-play a job interview. Ask me the first question.'],['Airport','Role-play airport check-in. Start.'],['Small talk','Let us have small talk. Start.'],['اشرحلي بالعربي','Explain your last message in Egyptian Arabic.'],['My mistakes','List my mistakes in this conversation with the correct sentences.']].forEach(([n,p])=>{const b=document.createElement('button');b.textContent=n;b.onclick=()=>{unlock();ask(p)};$('chips').append(b)});
+
+[
+  ['British accent','Give me one short British pronunciation drill: one sentence to repeat, with a simple sound-it-out guide.'],
+  ['At a café','Role-play: you are a waiter and I am a customer. Start.'],
+  ['Job interview','Role-play a job interview. Ask me the first question.'],
+  ['Airport','Role-play airport check-in. Start.'],
+  ['Small talk','Let us have small talk. Start.'],
+  ['اشرحلي بالعربي','Explain your last message in Egyptian Arabic.'],
+  ['My mistakes','List my mistakes in this conversation with the correct sentences.']
+].forEach(([n,p])=>{
+  const b=document.createElement('button');
+  b.type='button';
+  b.textContent=n;
+  b.onclick=()=>{unlock();ask(p)};
+  $('chips').append(b);
+});
+
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 let rec,on=false;
 function listen(){
- if(!SR)return show('Voice input is not supported in this browser. Type instead.');
- if(on||live)return;
- rec=new SR();rec.lang='en-GB';
- rec.onresult=e=>{const t=e.results[0][0].transcript;rec.abort();ask(t)};
- rec.onerror=e=>{if(e.error!=='aborted')show('Microphone problem: '+e.error)};
- document.onvisibilitychange=()=>{if(document.hidden&&rec)rec.abort()};
- rec.onend=()=>{on=false;$('mic').className='';if(!live)status('Ready')};
- try{rec.start()}catch{return}on=true;$('mic').className='on';status('Listening…');
+  if(!SR)return show('Voice input is not supported in this browser. Type instead.');
+  if(on||live)return;
+  rec=new SR();rec.lang='en-GB';
+  rec.onresult=e=>{const t=e.results[0][0].transcript;rec.abort();ask(t)};
+  rec.onerror=e=>{if(e.error!=='aborted')show('Microphone problem: '+e.error)};
+  document.onvisibilitychange=()=>{if(document.hidden&&rec)rec.abort()};
+  rec.onend=()=>{on=false;$('mic').className='';if(!live)status('Ready')};
+  try{rec.start()}catch{return}
+  on=true;$('mic').className='on';status('Listening…');
 }
+
 $('mic').onclick=()=>{
- if(live)return;
- if(on)return rec.stop();
- if(current)current.onend=null;
- speechSynthesis.cancel();unlock();listen();
+  if(live)endCall();
+  if(on)return rec.stop();
+  if(current)current.onend=null;
+  speechSynthesis.cancel();unlock();listen();
 };
-const talk=document.createElement('button');talk.textContent='Conversation: off';
-talk.onclick=()=>{auto=!auto;talk.textContent='Conversation: '+(auto?'on':'off');if(auto){unlock();listen()}else if(on)rec.abort()};
+
+const talk=document.createElement('button');
+talk.type='button';
+talk.textContent='Conversation: off';
+talk.onclick=()=>{
+  if(live)endCall();
+  auto=!auto;
+  talk.textContent='Conversation: '+(auto?'on':'off');
+  if(auto){unlock();listen()}else if(on)rec.abort();
+};
 $('chips').prepend(talk);
 
-let live;
-function endCall(msg){
- if(!live)return;const c=live;live=null;
- try{c.node?.disconnect()}catch{}
- try{c.ws?.close()}catch{}
- try{c.stream?.getTracks().forEach(t=>t.stop())}catch{}
- try{c.ctx?.close()}catch{}
- $('call').className='';$('call').textContent='📞 Live call with Sam';status('Ready');if(msg)show(msg);
-}
-$('call').onclick=async()=>{
- if(live)return endCall();
- const workerUrl=$('url').value.trim();
- const password=$('key').value.trim();
- if(!workerUrl||!password){$('set').open=true;return show('Add the Worker URL and password in Settings first.')}
- auto=false;talk.textContent='Conversation: off';
- if(on&&rec){try{rec.abort()}catch{}on=false;$('mic').className=''}
- if(current)current.onend=null;speechSynthesis.cancel();
+async function startLiveCall(){
+  if(live)return endCall();
+  const workerUrl=$('url').value.trim();
+  const password=$('key').value.trim();
+  if(!workerUrl||!password){$('set').open=true;return show('Add the Worker URL and password in Settings first.')}
+  auto=false;talk.textContent='Conversation: off';
+  if(on&&rec){try{rec.abort()}catch{}on=false;$('mic').className=''}
+  if(current)current.onend=null;speechSynthesis.cancel();
 
- const c=live={ctx:new (window.AudioContext||window.webkitAudioContext)(),next:0,playing:[]};
- c.ctx.resume();$('call').className='on';$('call').textContent='End call';status('Connecting…');
- try{
-  const liveEndpoint=new URL('/live',workerUrl).toString();
-  const d=await postSimple(liveEndpoint,password,{});
-  if(!d.token)throw new Error(d.error||'No token returned by worker.js');
-  if(live!==c)return;
+  const c=live={ctx:new (window.AudioContext||window.webkitAudioContext)(),next:0,playing:[]};
+  c.ctx.resume();$('call').className='on';$('call').textContent='End call';status('Connecting…');
+  try{
+    const liveEndpoint=new URL('/live',workerUrl).toString();
+    const d=await postSimple(liveEndpoint,password,{});
+    if(!d.token)throw new Error(d.error||'No token returned by worker.js');
+    if(live!==c)return;
 
-  c.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
-  if(live!==c)return c.stream.getTracks().forEach(t=>t.stop());
-  await c.ctx.resume();
+    c.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
+    if(live!==c)return c.stream.getTracks().forEach(t=>t.stop());
+    await c.ctx.resume();
 
-  const modelName=(d.model||'gemini-4-live').replace(/^models\//,'');
-  const ws=c.ws=new WebSocket('wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token='+encodeURIComponent(d.token));
-  const send=o=>ws.readyState===1&&ws.send(JSON.stringify(o));
-  ws.onopen=()=>send({setup:{model:'models/'+modelName,generationConfig:{responseModalities:['AUDIO']},systemInstruction:{parts:[{text:$('persona').value+' Speak with a British accent. You can hear me, so gently correct my pronunciation. Keep the conversation going with questions.'}]}}});
-  ws.onmessage=async e=>{
-   const m=JSON.parse(typeof e.data==='string'?e.data:await e.data.text());
-   if(live!==c)return;
-   if(m.setupComplete){
-    status('In call. Just talk.');send({realtimeInput:{text:'Say hello and start the conversation.'}});
-    const src=c.ctx.createMediaStreamSource(c.stream),node=c.node=c.ctx.createScriptProcessor(4096,1,1);
-    node.onaudioprocess=ev=>{
-     if(ws.readyState!==1)return;
-     const input=ev.inputBuffer.getChannelData(0),step=c.ctx.sampleRate/16000,out=new Int16Array(Math.floor(input.length/step));
-     for(let i=0;i<out.length;i++)out[i]=Math.max(-1,Math.min(1,input[Math.floor(i*step)]))*32767;
-     const bytes=new Uint8Array(out.buffer);
-     let bin='';for(let i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);
-     send({realtimeInput:{audio:{data:btoa(bin),mimeType:'audio/pcm;rate=16000'}}});
+    const modelName=(d.model||'gemini-3.8-live').replace(/^models\//,'');
+    const ws=c.ws=new WebSocket('wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token='+encodeURIComponent(d.token));
+    const send=o=>ws.readyState===1&&ws.send(JSON.stringify(o));
+    ws.onopen=()=>send({setup:{model:'models/'+modelName,generationConfig:{responseModalities:['AUDIO']},systemInstruction:{parts:[{text:getEffectivePersona()+' Speak with a British accent. You can hear me, so gently correct my pronunciation. Keep the conversation going with questions.'}]}}});
+    ws.onmessage=async e=>{
+      const m=JSON.parse(typeof e.data==='string'?e.data:await e.data.text());
+      if(live!==c)return;
+      if(m.setupComplete){
+        status('In call. Just talk.');send({realtimeInput:{text:'Say hello, introduce yourself as '+getAssistantName()+', and start the conversation.'}});
+        const src=c.ctx.createMediaStreamSource(c.stream),node=c.node=c.ctx.createScriptProcessor(4096,1,1);
+        node.onaudioprocess=ev=>{
+          if(ws.readyState!==1)return;
+          const input=ev.inputBuffer.getChannelData(0),step=c.ctx.sampleRate/16000,out=new Int16Array(Math.floor(input.length/step));
+          for(let i=0;i<out.length;i++)out[i]=Math.max(-1,Math.min(1,input[Math.floor(i*step)]))*32767;
+          const bytes=new Uint8Array(out.buffer);
+          let bin='';for(let i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);
+          send({realtimeInput:{audio:{data:btoa(bin),mimeType:'audio/pcm;rate=16000'}}});
+        };
+        src.connect(node);node.connect(c.ctx.destination);
+      }
+      if(m.serverContent?.interrupted){c.playing.forEach(p=>{try{p.stop()}catch{}});c.playing=[];c.next=0}
+      for(const part of m.serverContent?.modelTurn?.parts||[]){
+        if(!part.inlineData)continue;
+        const bytes=Uint8Array.from(atob(part.inlineData.data),x=>x.charCodeAt(0)),pcm=new Int16Array(bytes.buffer);
+        const buf=c.ctx.createBuffer(1,pcm.length,24000);buf.getChannelData(0).set(Float32Array.from(pcm,v=>v/32768));
+        const p=c.ctx.createBufferSource();p.buffer=buf;p.connect(c.ctx.destination);
+        c.next=Math.max(c.next,c.ctx.currentTime);p.start(c.next);c.next+=buf.duration;c.playing.push(p);
+      }
     };
-    src.connect(node);node.connect(c.ctx.destination);
-   }
-   if(m.serverContent?.interrupted){c.playing.forEach(p=>{try{p.stop()}catch{}});c.playing=[];c.next=0}
-   for(const part of m.serverContent?.modelTurn?.parts||[]){
-    if(!part.inlineData)continue;
-    const bytes=Uint8Array.from(atob(part.inlineData.data),x=>x.charCodeAt(0)),pcm=new Int16Array(bytes.buffer);
-    const buf=c.ctx.createBuffer(1,pcm.length,24000);buf.getChannelData(0).set(Float32Array.from(pcm,v=>v/32768));
-    const p=c.ctx.createBufferSource();p.buffer=buf;p.connect(c.ctx.destination);
-    c.next=Math.max(c.next,c.ctx.currentTime);p.start(c.next);c.next+=buf.duration;c.playing.push(p);
-   }
+    ws.onerror=()=>{if(live===c)endCall('Call connection error')};
+    ws.onclose=e=>{if(live===c)endCall('Call ended: '+(e.reason||e.code))};
+  }catch(e){if(live===c)endCall('Call problem: '+e.message)}
+}
+
+$('call').onclick=startLiveCall;
+
+// Siri / Shortcuts URL launch support (?mode=call or ?mode=talk)
+const launchParams=new URLSearchParams(location.search);
+const launchMode=launchParams.get('mode');
+const launchName=launchParams.get('name');
+if(launchName&&launchName.trim()){
+  $('botName').value=launchName.trim();
+  save('botName',$('botName').value);
+  syncNameUI();
+}
+if(launchMode==='call'||launchMode==='talk'){
+  $('siriOverlay').classList.add('show');
+  $('siriOverlay').onclick=()=>{
+    $('siriOverlay').classList.remove('show');
+    if(launchMode==='call'){
+      startLiveCall();
+    }else{
+      auto=true;
+      talk.textContent='Conversation: on';
+      unlock();
+      listen();
+    }
   };
-  ws.onerror=()=>{if(live===c)endCall('Call connection error')};
-  ws.onclose=e=>{if(live===c)endCall('Call ended: '+(e.reason||e.code))};
- }catch(e){if(live===c)endCall('Call problem: '+e.message)}
-};
+}
 </script>
 </body>
 </html>
